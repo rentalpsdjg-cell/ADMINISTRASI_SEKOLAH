@@ -1382,6 +1382,80 @@
       return String(rawName || "").trim().replace(/\s+/g, " ").toUpperCase();
     }
 
+    function isLikelyEmbeddedWebView() {
+      const ua = navigator.userAgent || "";
+      const isAndroidWebView = /\bwv\b|; wv\)|Version\/\d+\.\d+.*Chrome\/\d+.*Mobile Safari/i.test(ua) && /Android/i.test(ua);
+      const isIOSWebView = /(iPhone|iPod|iPad).*AppleWebKit(?!.*Safari)/i.test(ua);
+      const isSocialWebView = /FBAN|FBAV|Instagram|Line|WhatsApp|Telegram|TikTok/i.test(ua);
+      return Boolean(isAndroidWebView || isIOSWebView || isSocialWebView);
+    }
+
+    function blobToDataUrl(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+        reader.onerror = () => reject(new Error("Gagal membaca blob file"));
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    async function triggerWebViewSafeDownload(blob, fileName, mimeType = "application/octet-stream") {
+      const cleanMime = blob.type || mimeType || "application/octet-stream";
+      const safeBlob = blob.type === cleanMime ? blob : new Blob([blob], { type: cleanMime });
+      const blobUrl = URL.createObjectURL(safeBlob);
+      const inWebView = isLikelyEmbeddedWebView();
+
+      let usedFallback = false;
+
+      if (!inWebView) {
+        const link = document.createElement("a");
+        link.href = blobUrl;
+        link.download = fileName;
+        link.rel = "noopener";
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
+        return { usedFallback: false, inWebView: false };
+      }
+
+      // Di aplikasi WebView, unduhan blob sering dilaporkan sukses namun tidak masuk penyimpanan HP.
+      // Coba klik anchor standar lalu siapkan jalur data: URI agar WebView download listener / handler bisa menangkapnya.
+      try {
+        const link = document.createElement("a");
+        link.href = blobUrl;
+        link.download = fileName;
+        link.target = "_blank";
+        link.rel = "noopener";
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      } catch (_) {}
+
+      try {
+        const dataUrl = await blobToDataUrl(safeBlob);
+        if (dataUrl) {
+          const fallbackLink = document.createElement("a");
+          fallbackLink.href = dataUrl;
+          fallbackLink.download = fileName;
+          fallbackLink.target = "_blank";
+          fallbackLink.rel = "noopener";
+          document.body.appendChild(fallbackLink);
+          fallbackLink.click();
+          document.body.removeChild(fallbackLink);
+          usedFallback = true;
+        }
+      } catch (_) {
+        try {
+          window.open(blobUrl, "_blank", "noopener");
+          usedFallback = true;
+        } catch (_) {}
+      }
+
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 20000);
+      return { usedFallback, inWebView: true };
+    }
+
     function showToast(message, tone = "info") {
       const container = document.getElementById("toast-container");
       if (!container) return;
@@ -3145,7 +3219,7 @@
       showToast(`Siswa "${st.name}" dihapus dari daftar aktif.`, "info");
     }
 
-    function exportToCSV() {
+    async function exportToCSV() {
       const ctx = getActiveContext();
       const cfg = currentState.settings;
       const uhHeaders = currentState.uhHeaders;
@@ -3174,17 +3248,17 @@
         .map(r => r.map(escapeCsvCell).join(","))
         .join("\r\n");
 
-      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
+      const mimeType = "text/csv;charset=utf-8";
+      const blob = new Blob([csvContent], { type: mimeType });
       const safeName = `ERapor_${ctx.kelas}_${ctx.mapel}_${ctx.semester}_${ctx.tahun}`.replace(/[^a-zA-Z0-9_-]+/g, "_");
-      link.href = url;
-      link.download = `${safeName}.csv`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      showToast("File CSV berhasil diunduh.", "success");
+      const fileName = `${safeName}.csv`;
+
+      const { inWebView } = await triggerWebViewSafeDownload(blob, fileName, mimeType);
+      if (inWebView) {
+        showToast(`Unduhan CSV (${fileName}) dikirim ke WebView. Cek folder Unduhan / Downloads atau Notifikasi unduhan HP.`, "info");
+      } else {
+        showToast("File CSV berhasil diunduh.", "success");
+      }
     }
 
     function setPrintFeedback(msg, tone = "amber") {
@@ -3446,7 +3520,7 @@
     function isMobileOrWebViewPrintBlocked() {
       const ua = navigator.userAgent || "";
       const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
-      const isEmbeddedWebView = /wv|WebView|FBAN|FBAV|Instagram|Line|WhatsApp|Telegram/i.test(ua);
+      const isEmbeddedWebView = isLikelyEmbeddedWebView();
       return isMobile || isEmbeddedWebView;
     }
 
@@ -3569,11 +3643,22 @@
         stage.innerHTML = "";
         const safeBaseName = String(printFileBaseName || "Rapor_SMKN1_Singkil_Utara").trim() || "Rapor_SMKN1_Singkil_Utara";
         const fileName = `${safeBaseName}.pdf`;
-        pdf.save(fileName);
+        const pdfBlob = pdf.output("blob");
+        const { inWebView } = await triggerWebViewSafeDownload(pdfBlob, fileName, "application/pdf");
+
         const printRoot = document.getElementById("print-root");
         if (printRoot) printRoot.innerHTML = "";
-        setPrintFeedback(`File <strong>${escapeHtml(fileName)}</strong> berhasil dibuat dan diunduh ke perangkat kamu. Cek folder <em>Unduhan / Downloads</em> di HP.`, "emerald");
-        showToast("File PDF rapor berhasil diunduh.", "success");
+
+        if (inWebView) {
+          setPrintFeedback(
+            `File <strong>${escapeHtml(fileName)}</strong> disiapkan untuk aplikasi WebView. Jika file belum terlihat di folder <em>Unduhan / Downloads</em> HP, pastikan izin penyimpanan/unduhan di aplikasi WebView aktif atau buka halaman ini di browser bawaan HP (Chrome/Safari).`,
+            "emerald"
+          );
+          showToast("PDF disiapkan untuk WebView. Cek folder Unduhan atau notifikasi unduhan HP.", "info");
+        } else {
+          setPrintFeedback(`File <strong>${escapeHtml(fileName)}</strong> berhasil dibuat dan diunduh ke perangkat kamu. Cek folder <em>Unduhan / Downloads</em> di HP.`, "emerald");
+          showToast("File PDF rapor berhasil diunduh.", "success");
+        }
       } catch (err) {
         console.error(err);
         stage.innerHTML = "";
@@ -3801,11 +3886,11 @@
             <table class="w-full text-xs border-collapse border border-slate-300">
               <thead>
                 <tr class="bg-slate-100 text-slate-800 font-bold">
-                  <th class="border border-slate-300 py-2 px-2 text-center">No</th>
+                  <th class="border border-slate-300 py-2 px-2 text-center w-10">No</th>
                   <th class="border border-slate-300 py-2 px-2.5 text-left">Mata Pelajaran</th>
                   <th class="border border-slate-300 py-2 px-2.5 text-left">Guru Pengampu</th>
-                  <th class="border border-slate-300 py-2 px-2 text-center">H/S/I/A</th>
-                  <th class="border border-slate-300 py-2 px-2 text-center">Nilai</th>
+                  <th class="border border-slate-300 py-2 px-2 text-center">H / S / I / A</th>
+                  <th class="border border-slate-300 py-2 px-2 text-center">Nilai Rapor</th>
                   <th class="border border-slate-300 py-2 px-2 text-center">Pred.</th>
                   <th class="border border-slate-300 py-2 px-2.5 text-left">Sikap</th>
                 </tr>
@@ -3816,19 +3901,31 @@
                     <td class="border border-slate-300 py-1.5 px-2 text-center">${i + 1}</td>
                     <td class="border border-slate-300 py-1.5 px-2.5 font-bold">${escapeHtml(r.mapel)}</td>
                     <td class="border border-slate-300 py-1.5 px-2.5">${escapeHtml(r.guru)}</td>
-                    <td class="border border-slate-300 py-1.5 px-2 text-center">${r.h}/${r.s}/${r.i}/${r.a}</td>
+                    <td class="border border-slate-300 py-1.5 px-2 text-center">${r.h} / ${r.s} / ${r.i} / ${r.a}</td>
                     <td class="border border-slate-300 py-1.5 px-2 text-center font-bold">${r.finalScore !== null ? r.finalScore.toFixed(1) : "-"}</td>
                     <td class="border border-slate-300 py-1.5 px-2 text-center font-bold">${escapeHtml(r.predicate)}</td>
                     <td class="border border-slate-300 py-1.5 px-2.5">${escapeHtml(r.attitudeStatus)}</td>
                   </tr>
                 `).join("")}
+                <tr class="bg-blue-50/70 font-extrabold">
+                  <td colspan="4" class="border border-slate-300 py-2 px-2.5 text-right">RATA-RATA NILAI TERREKAP (${recordedRows.length} MAPEL)</td>
+                  <td class="border border-slate-300 py-2 px-2 text-center text-blue-950">${avgScore}</td>
+                  <td colspan="2" class="border border-slate-300 py-2 px-2.5">Pantauan Wali Kelas & BK</td>
+                </tr>
               </tbody>
             </table>
           </div>
 
-          <p class="text-xs font-extrabold text-slate-800">
-            Rata-Rata Nilai Mapel Terekap (${recordedRows.length} Mapel): <span class="text-blue-900">${avgScore}</span>
-          </p>
+          <div class="grid grid-cols-2 gap-8 text-xs pt-4">
+            <div class="text-center">
+              <p class="text-slate-600 mb-14">Mengetahui,<br>Guru Bimbingan Konseling (BK)</p>
+              <p class="font-bold underline text-slate-800">( ___________________________ )</p>
+            </div>
+            <div class="text-center">
+              <p class="text-slate-600 mb-14">Singkil Utara, ${escapeHtml(dateStr)}<br>Wali Kelas ${escapeHtml(ctx.kelas)}</p>
+              <p class="font-bold underline text-slate-800">( ___________________________ )</p>
+            </div>
+          </div>
         </div>
       `;
     }
