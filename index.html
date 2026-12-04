@@ -97,6 +97,10 @@
         page-break-after: always;
         break-after: page;
         padding: 4px 0;
+        width: 100% !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
+        box-sizing: border-box !important;
       }
       .print-sheet:last-child {
         page-break-after: auto;
@@ -1177,13 +1181,13 @@
 
         <div id="print-feedback-banner" class="hidden px-5 py-2.5 text-xs font-semibold border-b border-slate-200 bg-amber-50 text-amber-900 flex items-start gap-2.5">
           <i class="fa-solid fa-circle-info text-amber-600 mt-0.5 shrink-0"></i>
-          <div id="print-feedback-text" class="leading-relaxed"></div>
-        </div>
-
-        <div id="print-rapor-area" class="p-4 sm:p-8 bg-white text-slate-900 space-y-8 overflow-x-auto"></div>
+        <div id="print-rapor-area" class="p-3 sm:p-8 bg-white text-slate-900 space-y-8 w-full overflow-x-auto"></div>
       </div>
     </div>
   </div>
+
+  <!-- STAGE KHUSUS RENDER PDF OFFSCREEN (TERISOLASI DARI LAYAR HP & PRINT-ROOT) -->
+  <div id="pdf-render-stage" aria-hidden="true" style="position:fixed;left:-10000px;top:0;width:794px;background:#ffffff;z-index:-1;pointer-events:none;"></div>
 
   <!-- ROOT CETAK KHUSUS (#print-root) DI LUAR MODAL UNTUK @MEDIA PRINT -->
   <div id="print-root" aria-hidden="true"></div>
@@ -3218,20 +3222,20 @@
       const uasDisplay = m.uasVal !== null ? m.uasVal.toFixed(1) : "-";
 
       return `
-        <div class="print-sheet border border-slate-300 rounded-xl p-6 bg-white text-slate-900 min-w-[640px]">
-          <div class="flex items-start justify-between border-b-2 border-slate-900 pb-4 mb-4">
+        <div class="print-sheet border border-slate-300 rounded-xl p-4 sm:p-6 bg-white text-slate-900 w-full max-w-full box-border">
+          <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2 border-b-2 border-slate-900 pb-4 mb-4">
             <div>
               <p class="text-[10px] font-extrabold uppercase tracking-widest text-blue-800">PEMERINTAH ACEH • DINAS PENDIDIKAN</p>
-              <h2 class="text-lg font-black uppercase tracking-wide text-slate-900">SMKN 1 SINGKIL UTARA</h2>
-              <p class="text-xs font-bold text-slate-600">LAPORAN HASIL BELAJAR & KEHADIRAN PESERTA DIDIK (E-RAPOR)</p>
+              <h2 class="text-base sm:text-lg font-black uppercase tracking-wide text-slate-900">SMKN 1 SINGKIL UTARA</h2>
+              <p class="text-[11px] sm:text-xs font-bold text-slate-600">LAPORAN HASIL BELAJAR & KEHADIRAN PESERTA DIDIK (E-RAPOR)</p>
             </div>
-            <div class="text-right text-[11px] text-slate-600">
+            <div class="sm:text-right text-[11px] text-slate-600 shrink-0">
               <p><strong>Semester:</strong> ${escapeHtml(ctx.semester)} (${escapeHtml(ctx.tahun)})</p>
               <p><strong>Tanggal Cetak:</strong> ${escapeHtml(dateStr)}</p>
             </div>
           </div>
 
-          <div class="grid grid-cols-2 gap-x-6 gap-y-1.5 text-xs bg-slate-50 p-3.5 rounded-lg border border-slate-200 mb-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-xs bg-slate-50 p-3.5 rounded-lg border border-slate-200 mb-4">
             <div><span class="text-slate-500">Nama Siswa:</span> <strong class="uppercase">${escapeHtml(student.name)}</strong></div>
             <div><span class="text-slate-500">Kelas:</span> <strong>${escapeHtml(ctx.kelas)}</strong></div>
             <div><span class="text-slate-500">Mata Pelajaran:</span> <strong>${escapeHtml(ctx.mapel)}</strong></div>
@@ -3240,55 +3244,57 @@
             <div><span class="text-slate-500">KKM Mapel:</span> <strong>${cfg.kkm}</strong></div>
           </div>
 
-          <table class="w-full text-xs border-collapse border border-slate-300 mb-4">
-            <thead>
-              <tr class="bg-slate-100 text-slate-800 font-bold">
-                <th class="border border-slate-300 py-2 px-3 text-left">Komponen Penilaian</th>
-                <th class="border border-slate-300 py-2 px-3 text-center">Bobot</th>
-                <th class="border border-slate-300 py-2 px-3 text-center">Capaian / Skor</th>
-                <th class="border border-slate-300 py-2 px-3 text-left">Keterangan</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td class="border border-slate-300 py-2 px-3 font-bold">Kehadiran & Kedisiplinan</td>
-                <td class="border border-slate-300 py-2 px-3 text-center">${cfg.wAtt}%</td>
-                <td class="border border-slate-300 py-2 px-3 text-center font-bold">${m.attScore.toFixed(1)}</td>
-                <td class="border border-slate-300 py-2 px-3">Hadir: <strong>${student.h}</strong>, Sakit: <strong>${student.s}</strong>, Izin: <strong>${student.i}</strong>, Alpa: <strong>${student.a}</strong> (${m.attendanceRate.toFixed(0)}% hadir)</td>
-              </tr>
-              <tr>
-                <td class="border border-slate-300 py-2 px-3 font-bold">Ulangan Harian / Tugas</td>
-                <td class="border border-slate-300 py-2 px-3 text-center">${cfg.wUH}%</td>
-                <td class="border border-slate-300 py-2 px-3 text-center font-bold">${m.uhAvg.toFixed(1)}</td>
-                <td class="border border-slate-300 py-2 px-3">${uhBreakdown}</td>
-              </tr>
-              <tr>
-                <td class="border border-slate-300 py-2 px-3 font-bold">Ujian Tengah Semester (UTS)</td>
-                <td class="border border-slate-300 py-2 px-3 text-center">${cfg.wUTS}%</td>
-                <td class="border border-slate-300 py-2 px-3 text-center font-bold">${utsDisplay}</td>
-                <td class="border border-slate-300 py-2 px-3">${m.utsVal !== null && m.utsVal >= cfg.kkm ? "Di atas KKM" : "Perlu penguatan"}</td>
-              </tr>
-              <tr>
-                <td class="border border-slate-300 py-2 px-3 font-bold">Ujian Akhir Semester (UAS)</td>
-                <td class="border border-slate-300 py-2 px-3 text-center">${cfg.wUAS}%</td>
-                <td class="border border-slate-300 py-2 px-3 text-center font-bold">${uasDisplay}</td>
-                <td class="border border-slate-300 py-2 px-3">${m.uasVal !== null && m.uasVal >= cfg.kkm ? "Di atas KKM" : "Perlu penguatan"}</td>
-              </tr>
-              <tr class="bg-blue-50/70 font-extrabold">
-                <td class="border border-slate-300 py-2.5 px-3 text-blue-950">NILAI AKHIR RAPOR</td>
-                <td class="border border-slate-300 py-2.5 px-3 text-center">100%</td>
-                <td class="border border-slate-300 py-2.5 px-3 text-center text-sm text-blue-950">${m.finalScore.toFixed(1)} (Predikat ${m.predicate})</td>
-                <td class="border border-slate-300 py-2.5 px-3">${m.isPassed ? "TUNTAS KKM" : "BELUM TUNTAS / REMEDIAL"}</td>
-              </tr>
-            </tbody>
-          </table>
+          <div class="overflow-x-auto mb-4">
+            <table class="w-full text-xs border-collapse border border-slate-300">
+              <thead>
+                <tr class="bg-slate-100 text-slate-800 font-bold">
+                  <th class="border border-slate-300 py-2 px-2.5 text-left">Komponen Penilaian</th>
+                  <th class="border border-slate-300 py-2 px-2 text-center">Bobot</th>
+                  <th class="border border-slate-300 py-2 px-2 text-center">Skor</th>
+                  <th class="border border-slate-300 py-2 px-2.5 text-left">Keterangan</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="border border-slate-300 py-2 px-2.5 font-bold">Kehadiran & Kedisiplinan</td>
+                  <td class="border border-slate-300 py-2 px-2 text-center">${cfg.wAtt}%</td>
+                  <td class="border border-slate-300 py-2 px-2 text-center font-bold">${m.attScore.toFixed(1)}</td>
+                  <td class="border border-slate-300 py-2 px-2.5">Hadir: <strong>${student.h}</strong>, Sakit: <strong>${student.s}</strong>, Izin: <strong>${student.i}</strong>, Alpa: <strong>${student.a}</strong> (${m.attendanceRate.toFixed(0)}% hadir)</td>
+                </tr>
+                <tr>
+                  <td class="border border-slate-300 py-2 px-2.5 font-bold">Ulangan Harian / Tugas</td>
+                  <td class="border border-slate-300 py-2 px-2 text-center">${cfg.wUH}%</td>
+                  <td class="border border-slate-300 py-2 px-2 text-center font-bold">${m.uhAvg.toFixed(1)}</td>
+                  <td class="border border-slate-300 py-2 px-2.5">${uhBreakdown}</td>
+                </tr>
+                <tr>
+                  <td class="border border-slate-300 py-2 px-2.5 font-bold">Ujian Tengah Semester (UTS)</td>
+                  <td class="border border-slate-300 py-2 px-2 text-center">${cfg.wUTS}%</td>
+                  <td class="border border-slate-300 py-2 px-2 text-center font-bold">${utsDisplay}</td>
+                  <td class="border border-slate-300 py-2 px-2.5">${m.utsVal !== null && m.utsVal >= cfg.kkm ? "Di atas KKM" : "Perlu penguatan"}</td>
+                </tr>
+                <tr>
+                  <td class="border border-slate-300 py-2 px-2.5 font-bold">Ujian Akhir Semester (UAS)</td>
+                  <td class="border border-slate-300 py-2 px-2 text-center">${cfg.wUAS}%</td>
+                  <td class="border border-slate-300 py-2 px-2 text-center font-bold">${uasDisplay}</td>
+                  <td class="border border-slate-300 py-2 px-2.5">${m.uasVal !== null && m.uasVal >= cfg.kkm ? "Di atas KKM" : "Perlu penguatan"}</td>
+                </tr>
+                <tr class="bg-blue-50/70 font-extrabold">
+                  <td class="border border-slate-300 py-2.5 px-2.5 text-blue-950">NILAI AKHIR RAPOR</td>
+                  <td class="border border-slate-300 py-2.5 px-2 text-center">100%</td>
+                  <td class="border border-slate-300 py-2.5 px-2 text-center text-sm text-blue-950">${m.finalScore.toFixed(1)} (${m.predicate})</td>
+                  <td class="border border-slate-300 py-2.5 px-2.5">${m.isPassed ? "TUNTAS KKM" : "BELUM TUNTAS / REMEDIAL"}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
 
           <div class="bg-slate-50 border border-slate-200 rounded-lg p-3.5 text-xs mb-6">
             <p class="font-extrabold text-slate-800 mb-1">Evaluasi Sikap & Kebaikan Siswa: <span class="text-blue-800">${escapeHtml(m.attitudeStatus)}</span></p>
             <p class="text-slate-700 leading-relaxed">${escapeHtml(note)}</p>
           </div>
 
-          <div class="grid grid-cols-2 gap-8 text-xs pt-2">
+          <div class="grid grid-cols-2 gap-6 sm:gap-8 text-xs pt-2">
             <div class="text-center">
               <p class="text-slate-600 mb-14">Mengetahui,<br>Orang Tua / Wali Peserta Didik</p>
               <p class="font-bold underline text-slate-800">( ___________________________ )</p>
@@ -3453,8 +3459,9 @@
       if (btn && btn.disabled) return;
 
       const printArea = document.getElementById("print-rapor-area");
+      const stage = document.getElementById("pdf-render-stage");
       const sheets = printArea ? Array.from(printArea.querySelectorAll(".print-sheet")) : [];
-      if (!sheets.length) {
+      if (!sheets.length || !stage) {
         showToast("Tidak ada lembar rapor untuk diekspor ke PDF.", "warning");
         return;
       }
@@ -3469,7 +3476,7 @@
         btn.disabled = true;
         btn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Membuat PDF...`;
       }
-      setPrintFeedback(`Sedang menyusun file PDF (${sheets.length} lembar rapor)... Mohon tunggu sebentar.`, "blue");
+      setPrintFeedback(`Sedang menyusun file PDF (${sheets.length} lembar rapor) dengan format A4 utuh...`, "blue");
 
       try {
         const { jsPDF } = window.jspdf;
@@ -3477,16 +3484,32 @@
         const pageW = pdf.internal.pageSize.getWidth();
         const pageH = pdf.internal.pageSize.getHeight();
         const margin = 10;
-        const renderScale = sheets.length > 10 ? 1.35 : 1.8;
+        const renderScale = sheets.length > 10 ? 1.4 : 2;
 
         for (let idx = 0; idx < sheets.length; idx++) {
-          const sheetEl = sheets[idx];
-          const canvas = await window.html2canvas(sheetEl, {
+          // Render tiap lembar secara terisolasi di lebar A4 desktop (794px) agar tidak terpotong di layar HP sempit
+          stage.innerHTML = "";
+          const clone = sheets[idx].cloneNode(true);
+          clone.style.width = "754px";
+          clone.style.maxWidth = "754px";
+          clone.style.margin = "0 auto";
+          clone.style.padding = "24px";
+          clone.style.background = "#ffffff";
+          stage.appendChild(clone);
+
+          // Tunggu satu frame layout selesai agar tabel & teks terukur akurat
+          await new Promise(resolve => requestAnimationFrame(resolve));
+
+          const canvas = await window.html2canvas(clone, {
             scale: renderScale,
             useCORS: true,
-            backgroundColor: "#ffffff"
+            backgroundColor: "#ffffff",
+            windowWidth: 794,
+            scrollX: 0,
+            scrollY: 0
           });
-          const imgData = canvas.toDataURL("image/jpeg", 0.92);
+
+          const imgData = canvas.toDataURL("image/jpeg", 0.94);
           const maxW = pageW - margin * 2;
           const maxH = pageH - margin * 2;
           const ratio = Math.min(maxW / canvas.width, maxH / canvas.height);
@@ -3499,14 +3522,17 @@
           pdf.addImage(imgData, "JPEG", offsetX, offsetY, drawW, drawH);
         }
 
+        stage.innerHTML = "";
         const safeBaseName = String(printFileBaseName || "Rapor_SMKN1_Singkil_Utara").trim() || "Rapor_SMKN1_Singkil_Utara";
-        pdf.save(`${safeBaseName}.pdf`);
+        const fileName = `${safeBaseName}.pdf`;
+        pdf.save(fileName);
         const printRoot = document.getElementById("print-root");
         if (printRoot) printRoot.innerHTML = "";
-        setPrintFeedback(`File <strong>${escapeHtml(safeBaseName)}.pdf</strong> berhasil dibuat dan diunduh.`, "emerald");
+        setPrintFeedback(`File <strong>${escapeHtml(fileName)}</strong> berhasil dibuat dan diunduh. Buka menggunakan aplikasi pembaca PDF (seperti <em>PDF Editor</em> atau <em>Drive PDF Viewer</em>) agar hasil rapor tampil penuh.`, "emerald");
         showToast("File PDF rapor berhasil diunduh.", "success");
       } catch (err) {
         console.error(err);
+        stage.innerHTML = "";
         setPrintFeedback(`Gagal membuat file PDF otomatis. Silakan coba tombol <strong>Cetak / Print</strong>.`, "rose");
       } finally {
         if (btn) {
@@ -3713,45 +3739,47 @@
 
     function buildCrossSubjectSheetHTML(studentName, ctx, rows, recordedRows, avgScore, dateStr) {
       return `
-        <div class="print-sheet border border-slate-300 rounded-xl p-6 bg-white text-slate-900 min-w-[620px]">
-          <div class="flex items-start justify-between border-b-2 border-slate-900 pb-3 mb-4">
+        <div class="print-sheet border border-slate-300 rounded-xl p-4 sm:p-6 bg-white text-slate-900 w-full max-w-full box-border">
+          <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2 border-b-2 border-slate-900 pb-3 mb-4">
             <div>
               <p class="text-[10px] font-extrabold uppercase tracking-widest text-blue-800">SMKN 1 SINGKIL UTARA</p>
               <h2 class="text-base font-black uppercase text-slate-900">REKAPITULASI NILAI & KEHADIRAN LINTAS MAPEL</h2>
               <p class="text-xs text-slate-600">Peserta Didik: <strong class="uppercase">${escapeHtml(studentName)}</strong> • Kelas: <strong>${escapeHtml(ctx.kelas)}</strong></p>
             </div>
-            <div class="text-right text-[11px] text-slate-600">
+            <div class="sm:text-right text-[11px] text-slate-600 shrink-0">
               <p><strong>Semester:</strong> ${escapeHtml(ctx.semester)} (${escapeHtml(ctx.tahun)})</p>
               <p><strong>Tanggal Cetak:</strong> ${escapeHtml(dateStr)}</p>
             </div>
           </div>
 
-          <table class="w-full text-xs border-collapse border border-slate-300 mb-4">
-            <thead>
-              <tr class="bg-slate-100 text-slate-800 font-bold">
-                <th class="border border-slate-300 py-2 px-2 text-center">No</th>
-                <th class="border border-slate-300 py-2 px-3 text-left">Mata Pelajaran</th>
-                <th class="border border-slate-300 py-2 px-3 text-left">Guru Pengampu</th>
-                <th class="border border-slate-300 py-2 px-2 text-center">H / S / I / A</th>
-                <th class="border border-slate-300 py-2 px-2 text-center">Nilai</th>
-                <th class="border border-slate-300 py-2 px-2 text-center">Pred.</th>
-                <th class="border border-slate-300 py-2 px-3 text-left">Sikap</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rows.map((r, i) => `
-                <tr>
-                  <td class="border border-slate-300 py-1.5 px-2 text-center">${i + 1}</td>
-                  <td class="border border-slate-300 py-1.5 px-3 font-bold">${escapeHtml(r.mapel)}</td>
-                  <td class="border border-slate-300 py-1.5 px-3">${escapeHtml(r.guru)}</td>
-                  <td class="border border-slate-300 py-1.5 px-2 text-center">${r.h} / ${r.s} / ${r.i} / ${r.a}</td>
-                  <td class="border border-slate-300 py-1.5 px-2 text-center font-bold">${r.finalScore !== null ? r.finalScore.toFixed(1) : "-"}</td>
-                  <td class="border border-slate-300 py-1.5 px-2 text-center font-bold">${escapeHtml(r.predicate)}</td>
-                  <td class="border border-slate-300 py-1.5 px-3">${escapeHtml(r.attitudeStatus)}</td>
+          <div class="overflow-x-auto mb-4">
+            <table class="w-full text-xs border-collapse border border-slate-300">
+              <thead>
+                <tr class="bg-slate-100 text-slate-800 font-bold">
+                  <th class="border border-slate-300 py-2 px-2 text-center">No</th>
+                  <th class="border border-slate-300 py-2 px-2.5 text-left">Mata Pelajaran</th>
+                  <th class="border border-slate-300 py-2 px-2.5 text-left">Guru Pengampu</th>
+                  <th class="border border-slate-300 py-2 px-2 text-center">H/S/I/A</th>
+                  <th class="border border-slate-300 py-2 px-2 text-center">Nilai</th>
+                  <th class="border border-slate-300 py-2 px-2 text-center">Pred.</th>
+                  <th class="border border-slate-300 py-2 px-2.5 text-left">Sikap</th>
                 </tr>
-              `).join("")}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                ${rows.map((r, i) => `
+                  <tr>
+                    <td class="border border-slate-300 py-1.5 px-2 text-center">${i + 1}</td>
+                    <td class="border border-slate-300 py-1.5 px-2.5 font-bold">${escapeHtml(r.mapel)}</td>
+                    <td class="border border-slate-300 py-1.5 px-2.5">${escapeHtml(r.guru)}</td>
+                    <td class="border border-slate-300 py-1.5 px-2 text-center">${r.h}/${r.s}/${r.i}/${r.a}</td>
+                    <td class="border border-slate-300 py-1.5 px-2 text-center font-bold">${r.finalScore !== null ? r.finalScore.toFixed(1) : "-"}</td>
+                    <td class="border border-slate-300 py-1.5 px-2 text-center font-bold">${escapeHtml(r.predicate)}</td>
+                    <td class="border border-slate-300 py-1.5 px-2.5">${escapeHtml(r.attitudeStatus)}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
 
           <p class="text-xs font-extrabold text-slate-800">
             Rata-Rata Nilai Mapel Terekap (${recordedRows.length} Mapel): <span class="text-blue-900">${avgScore}</span>
