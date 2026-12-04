@@ -1156,10 +1156,10 @@
   <!-- MODAL 4: PRATINJAU & CETAK RAPOR RESMI (SMKN 1 SINGKIL UTARA)         -->
   <!-- ===================================================================== -->
   <div id="print-modal" class="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-50 hidden overflow-y-auto no-print">
-    <div class="min-h-screen px-4 py-6 flex items-center justify-center">
+    <div class="min-h-screen px-2.5 sm:px-4 py-4 sm:py-6 flex items-start sm:items-center justify-center">
       <div class="bg-white w-full max-w-4xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
-        <div class="px-5 py-3.5 bg-slate-900 text-white flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div class="flex items-center gap-2.5 text-xs font-bold">
+        <div class="px-4 sm:px-5 py-3.5 bg-slate-900 text-white flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2 text-xs font-bold">
             <i class="fa-solid fa-print text-blue-400"></i>
             <span>Pratinjau Lembar Laporan Capaian Kompetensi (E-Rapor)</span>
             <span id="print-mode-badge" class="px-2 py-0.5 text-[10px] font-extrabold rounded bg-blue-600/30 text-blue-200 border border-blue-400/30">
@@ -1167,10 +1167,10 @@
             </span>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            <button type="button" onclick="triggerDirectPrint()" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white rounded-lg shadow transition cursor-pointer">
+            <button type="button" onclick="triggerDirectPrint()" class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white rounded-lg shadow transition cursor-pointer">
               <i class="fa-solid fa-print"></i> Cetak / Print
             </button>
-            <button type="button" onclick="exportReportToPDF()" id="btn-save-pdf" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white rounded-lg shadow transition cursor-pointer">
+            <button type="button" onclick="exportReportToPDF()" id="btn-save-pdf" class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white rounded-lg shadow transition cursor-pointer">
               <i class="fa-solid fa-file-pdf"></i> Simpan / Cetak PDF
             </button>
             <button type="button" onclick="closePrintModal()" aria-label="Tutup pratinjau cetak" class="p-1.5 text-slate-400 hover:text-white rounded-lg cursor-pointer">
@@ -1179,8 +1179,11 @@
           </div>
         </div>
 
-        <div id="print-feedback-banner" class="hidden px-5 py-2.5 text-xs font-semibold border-b border-slate-200 bg-amber-50 text-amber-900 flex items-start gap-2.5">
+        <div id="print-feedback-banner" class="hidden px-5 py-2.5 text-xs font-semibold border-b border-slate-200 bg-amber-50 text-amber-900 items-start gap-2.5">
           <i class="fa-solid fa-circle-info text-amber-600 mt-0.5 shrink-0"></i>
+          <div id="print-feedback-text" class="grow leading-relaxed"></div>
+        </div>
+
         <div id="print-rapor-area" class="p-3 sm:p-8 bg-white text-slate-900 space-y-8 w-full overflow-x-auto"></div>
       </div>
     </div>
@@ -3324,7 +3327,7 @@
       document.getElementById("print-rapor-area").innerHTML = html;
       document.getElementById("print-root").innerHTML = html;
       printFileBaseName = `Rapor_${ctx.kelas}_${st.name}`.replace(/[^a-zA-Z0-9_-]+/g, "_");
-      clearPrintFeedback();
+      setPrintFeedback("Pratinjau siap. Di HP, klik <strong>Simpan / Cetak PDF</strong> untuk mengunduh file PDF utuh atau <strong>Cetak / Print</strong> untuk mencetak.", "blue");
       document.getElementById("print-modal").classList.remove("hidden");
     }
 
@@ -3354,7 +3357,7 @@
       document.getElementById("print-rapor-area").innerHTML = sheets;
       document.getElementById("print-root").innerHTML = sheets;
       printFileBaseName = `Rapor_Kelas_${ctx.kelas}_${ctx.mapel}`.replace(/[^a-zA-Z0-9_-]+/g, "_");
-      clearPrintFeedback();
+      setPrintFeedback(`Menampilkan <strong>${currentState.students.length} lembar rapor</strong>. Klik <strong>Simpan / Cetak PDF</strong> untuk mengunduh seluruh rapor dalam satu file PDF.`, "blue");
       document.getElementById("print-modal").classList.remove("hidden");
     }
 
@@ -3440,17 +3443,38 @@
       if (event.target && event.target.id === "print-modal") closePrintModal();
     });
 
+    function isMobileOrWebViewPrintBlocked() {
+      const ua = navigator.userAgent || "";
+      const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+      const isEmbeddedWebView = /wv|WebView|FBAN|FBAV|Instagram|Line|WhatsApp|Telegram/i.test(ua);
+      return isMobile || isEmbeddedWebView;
+    }
+
     function triggerDirectPrint() {
       const content = document.getElementById("print-rapor-area")?.innerHTML || "";
-      if (!content.trim()) return;
+      if (!content.trim()) {
+        showToast("Pratinjau rapor masih kosong.", "warning");
+        return;
+      }
       document.getElementById("print-root").innerHTML = content;
       document.body.classList.add("printing-erapor");
-      setPrintFeedback("Membuka dialog cetak browser. Jika dialog cetak diblokir HP/browser, gunakan tombol <strong>Simpan / Cetak PDF</strong> di sebelah kanan.", "blue");
+
+      // Jika di HP / WebView dan pratinjau print bawaan sering tidak muncul, jalankan ekspor PDF otomatis
+      if (isMobileOrWebViewPrintBlocked()) {
+        setPrintFeedback("Perangkat HP terdeteksi: menyusun file PDF langsung agar hasil cetak tampil jelas tanpa pratinjau print HP yang kosong...", "blue");
+        setTimeout(() => {
+          document.body.classList.remove("printing-erapor");
+          exportReportToPDF();
+        }, 120);
+        return;
+      }
+
+      setPrintFeedback("Membuka dialog cetak browser. Jika pratinjau cetak tidak muncul, gunakan tombol <strong>Simpan / Cetak PDF</strong>.", "blue");
       try {
         window.print();
       } catch (_) {
         document.body.classList.remove("printing-erapor");
-        setPrintFeedback("Dialog cetak langsung diblokir oleh browser. Klik <strong>Simpan / Cetak PDF</strong> untuk mengunduh file PDF.", "amber");
+        exportReportToPDF();
       }
     }
 
@@ -3466,8 +3490,7 @@
         return;
       }
       if (!window.html2canvas || !window.jspdf || !window.jspdf.jsPDF) {
-        showToast("Pustaka PDF belum siap, mencoba dialog cetak...", "warning");
-        triggerDirectPrint();
+        showToast("Pustaka PDF gagal dimuat. Periksa koneksi internet lalu coba lagi.", "error");
         return;
       }
 
@@ -3479,47 +3502,68 @@
       setPrintFeedback(`Sedang menyusun file PDF (${sheets.length} lembar rapor) dengan format A4 utuh...`, "blue");
 
       try {
+        if (document.fonts && document.fonts.ready) {
+          await document.fonts.ready;
+        }
+
         const { jsPDF } = window.jspdf;
         const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
         const pageW = pdf.internal.pageSize.getWidth();
         const pageH = pdf.internal.pageSize.getHeight();
         const margin = 10;
-        const renderScale = sheets.length > 10 ? 1.4 : 2;
+        const maxW = pageW - margin * 2;
+        const maxH = pageH - margin * 2;
+        const renderScale = sheets.length > 10 ? 1.35 : 1.8;
+
+        let addedPages = 0;
 
         for (let idx = 0; idx < sheets.length; idx++) {
-          // Render tiap lembar secara terisolasi di lebar A4 desktop (794px) agar tidak terpotong di layar HP sempit
           stage.innerHTML = "";
           const clone = sheets[idx].cloneNode(true);
           clone.style.width = "754px";
           clone.style.maxWidth = "754px";
           clone.style.margin = "0 auto";
-          clone.style.padding = "24px";
+          clone.style.padding = "20px";
           clone.style.background = "#ffffff";
           stage.appendChild(clone);
 
-          // Tunggu satu frame layout selesai agar tabel & teks terukur akurat
-          await new Promise(resolve => requestAnimationFrame(resolve));
+          // Tunggu 2 frame agar CSS & layout tabel di HP terhitung sempurna
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
           const canvas = await window.html2canvas(clone, {
             scale: renderScale,
             useCORS: true,
+            allowTaint: true,
             backgroundColor: "#ffffff",
             windowWidth: 794,
             scrollX: 0,
             scrollY: 0
           });
 
-          const imgData = canvas.toDataURL("image/jpeg", 0.94);
-          const maxW = pageW - margin * 2;
-          const maxH = pageH - margin * 2;
-          const ratio = Math.min(maxW / canvas.width, maxH / canvas.height);
-          const drawW = canvas.width * ratio;
-          const drawH = canvas.height * ratio;
-          const offsetX = margin + (maxW - drawW) / 2;
-          const offsetY = margin;
+          // Pecah otomatis ke halaman berikutnya jika tinggi satu lembar melebihi batas tinggi A4
+          const pxPerMm = canvas.width / maxW;
+          const maxSliceHeightPx = Math.floor(maxH * pxPerMm);
+          let srcY = 0;
 
-          if (idx > 0) pdf.addPage();
-          pdf.addImage(imgData, "JPEG", offsetX, offsetY, drawW, drawH);
+          while (srcY < canvas.height) {
+            const sliceH = Math.min(maxSliceHeightPx, canvas.height - srcY);
+            const sliceCanvas = document.createElement("canvas");
+            sliceCanvas.width = canvas.width;
+            sliceCanvas.height = sliceH;
+            const ctx2d = sliceCanvas.getContext("2d");
+            ctx2d.fillStyle = "#ffffff";
+            ctx2d.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+            ctx2d.drawImage(canvas, 0, srcY, canvas.width, sliceH, 0, 0, canvas.width, sliceH);
+
+            const imgData = sliceCanvas.toDataURL("image/jpeg", 0.92);
+            const drawW = maxW;
+            const drawH = sliceH / pxPerMm;
+
+            if (addedPages > 0) pdf.addPage();
+            pdf.addImage(imgData, "JPEG", margin, margin, drawW, drawH);
+            addedPages++;
+            srcY += sliceH;
+          }
         }
 
         stage.innerHTML = "";
@@ -3528,12 +3572,13 @@
         pdf.save(fileName);
         const printRoot = document.getElementById("print-root");
         if (printRoot) printRoot.innerHTML = "";
-        setPrintFeedback(`File <strong>${escapeHtml(fileName)}</strong> berhasil dibuat dan diunduh. Buka menggunakan aplikasi pembaca PDF (seperti <em>PDF Editor</em> atau <em>Drive PDF Viewer</em>) agar hasil rapor tampil penuh.`, "emerald");
+        setPrintFeedback(`File <strong>${escapeHtml(fileName)}</strong> berhasil dibuat dan diunduh ke perangkat kamu. Cek folder <em>Unduhan / Downloads</em> di HP.`, "emerald");
         showToast("File PDF rapor berhasil diunduh.", "success");
       } catch (err) {
         console.error(err);
         stage.innerHTML = "";
-        setPrintFeedback(`Gagal membuat file PDF otomatis. Silakan coba tombol <strong>Cetak / Print</strong>.`, "rose");
+        setPrintFeedback(`Gagal membuat file PDF: <strong>${escapeHtml(err.message || "Terjadi kesalahan")}</strong>. Coba lagi atau gunakan tombol <strong>Ekspor CSV</strong>.`, "rose");
+        showToast("Gagal membuat file PDF.", "error");
       } finally {
         if (btn) {
           btn.disabled = false;
@@ -3733,7 +3778,7 @@
       document.getElementById("print-rapor-area").innerHTML = sheetHtml;
       document.getElementById("print-root").innerHTML = sheetHtml;
       printFileBaseName = `Rekap_Lintas_Mapel_${ctx.kelas}_${studentName}`.replace(/[^a-zA-Z0-9_-]+/g, "_");
-      clearPrintFeedback();
+      setPrintFeedback("Pratinjau rekap lintas mapel siap. Klik <strong>Simpan / Cetak PDF</strong> untuk mengunduh file PDF.", "blue");
       document.getElementById("print-modal").classList.remove("hidden");
     }
 
