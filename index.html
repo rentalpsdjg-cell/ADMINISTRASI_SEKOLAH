@@ -1167,11 +1167,14 @@
             </span>
           </div>
           <div class="flex flex-wrap items-center gap-2">
+            <button type="button" onclick="openPrintInNewTab()" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg shadow transition cursor-pointer">
+              <i class="fa-solid fa-up-right-from-square"></i> Tab Baru
+            </button>
             <button type="button" onclick="triggerDirectPrint()" class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white rounded-lg shadow transition cursor-pointer">
               <i class="fa-solid fa-print"></i> Cetak / Print
             </button>
             <button type="button" onclick="exportReportToPDF()" id="btn-save-pdf" class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white rounded-lg shadow transition cursor-pointer">
-              <i class="fa-solid fa-file-pdf"></i> Simpan / Cetak PDF
+              <i class="fa-solid fa-file-pdf"></i> Unduh PDF
             </button>
             <button type="button" onclick="closePrintModal()" aria-label="Tutup pratinjau cetak" class="p-1.5 text-slate-400 hover:text-white rounded-lg cursor-pointer">
               <i class="fa-solid fa-xmark text-lg"></i>
@@ -1357,6 +1360,8 @@
     let activePrintMode = "none";
     let activeCrossPrintStudentName = "";
     let printFileBaseName = "Rapor_SMKN1_Singkil_Utara";
+    let lastGeneratedPdfBlob = null;
+    let lastGeneratedPdfName = "Rapor_SMKN1_Singkil_Utara.pdf";
 
     // --- 2. UTILITAS UI, TOAST, NAVIGASI SIDEBAR & PARSER JSON ---
     function escapeHtml(str) {
@@ -1415,8 +1420,8 @@
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
-        return { usedFallback: false, inWebView: false };
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 25000);
+        return { usedFallback: false, inWebView: false, blobUrl };
       }
 
       // Di aplikasi WebView, unduhan blob sering dilaporkan sukses namun tidak masuk penyimpanan HP.
@@ -1452,8 +1457,8 @@
         } catch (_) {}
       }
 
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 20000);
-      return { usedFallback, inWebView: true };
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
+      return { usedFallback, inWebView: true, blobUrl };
     }
 
     function showToast(message, tone = "info") {
@@ -1478,7 +1483,7 @@
       setTimeout(() => {
         toast.classList.add("opacity-0", "transition-opacity", "duration-300");
         setTimeout(() => toast.remove(), 300);
-      }, 3400);
+      }, 3800);
     }
 
     function showLoading(stat, title = "Memproses Cloud Data...", subtitle = "Menyinkronkan data dengan Google Apps Script") {
@@ -1955,7 +1960,95 @@
 
     function printMatrixDocument() {
       document.body.classList.remove("printing-erapor");
+      showToast("Menyiapkan dialog cetak / simpan PDF untuk Laporan Matrix...", "info");
       window.print();
+    }
+
+    function openMatrixInNewTab() {
+      const matrixContainer = document.getElementById("matrix-preview-container");
+      const content = matrixContainer ? matrixContainer.innerHTML.trim() : "";
+      if (!content || content.includes("Silakan sesuaikan konfigurasi filter")) {
+        showToast("Generate matrix terlebih dahulu sebelum membuka tab baru.", "warning");
+        return;
+      }
+      const kls = document.getElementById("arsip-kelas")?.value || "Kelas";
+      const tipe = document.getElementById("arsip-tipe")?.value || "Matrix";
+      openStandalonePrintWindow(`Matrix_${tipe}_${kls}`, content, "landscape");
+    }
+
+    async function downloadMatrixPDF() {
+      const matrixContainer = document.getElementById("matrix-preview-container");
+      const stage = document.getElementById("pdf-render-stage");
+      if (!matrixContainer || !stage) return;
+      const content = matrixContainer.innerHTML.trim();
+      if (!content || content.includes("Silakan sesuaikan konfigurasi filter")) {
+        showToast("Generate matrix terlebih dahulu sebelum mengunduh PDF.", "warning");
+        return;
+      }
+      if (!window.html2canvas || !window.jspdf || !window.jspdf.jsPDF) {
+        showToast("Pustaka PDF gagal dimuat.", "error");
+        return;
+      }
+
+      const kls = document.getElementById("arsip-kelas")?.value || "Kelas";
+      const tipe = document.getElementById("arsip-tipe")?.value || "Matrix";
+      const fileName = `Matrix_${tipe}_${kls}`.replace(/[^a-zA-Z0-9_-]+/g, "_") + ".pdf";
+
+      showLoading(true, "Menyusun PDF Matrix...", fileName);
+      try {
+        stage.style.width = "1120px";
+        stage.innerHTML = `<div style="padding:20px;background:#ffffff;width:1080px;">${content}</div>`;
+        stage.querySelectorAll(".no-print").forEach(el => el.remove());
+
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const targetNode = stage.firstElementChild;
+        const canvas = await window.html2canvas(targetNode, {
+          scale: 1.6,
+          useCORS: true,
+          allowTaint: true,
+          backgroundColor: "#ffffff",
+          windowWidth: 1120
+        });
+
+        const { jsPDF } = window.jspdf;
+        const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+        const pageW = pdf.internal.pageSize.getWidth();
+        const pageH = pdf.internal.pageSize.getHeight();
+        const margin = 8;
+        const maxW = pageW - margin * 2;
+        const maxH = pageH - margin * 2;
+        const pxPerMm = canvas.width / maxW;
+        const maxSlicePx = Math.floor(maxH * pxPerMm);
+
+        let srcY = 0;
+        let pageAdded = 0;
+        while (srcY < canvas.height) {
+          const sliceH = Math.min(maxSlicePx, canvas.height - srcY);
+          const sliceCanvas = document.createElement("canvas");
+          sliceCanvas.width = canvas.width;
+          sliceCanvas.height = sliceH;
+          const c2d = sliceCanvas.getContext("2d");
+          c2d.fillStyle = "#ffffff";
+          c2d.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+          c2d.drawImage(canvas, 0, srcY, canvas.width, sliceH, 0, 0, canvas.width, sliceH);
+
+          if (pageAdded > 0) pdf.addPage();
+          pdf.addImage(sliceCanvas.toDataURL("image/jpeg", 0.92), "JPEG", margin, margin, maxW, sliceH / pxPerMm);
+          pageAdded++;
+          srcY += sliceH;
+        }
+
+        const pdfBlob = pdf.output("blob");
+        await triggerWebViewSafeDownload(pdfBlob, fileName, "application/pdf");
+        showToast(`PDF Matrix (${fileName}) berhasil diunduh!`, "success");
+      } catch (err) {
+        console.error(err);
+        showToast("Gagal membuat PDF Matrix: " + (err.message || err), "error");
+      } finally {
+        stage.innerHTML = "";
+        stage.style.width = "794px";
+        showLoading(false);
+      }
     }
 
     function fetchMonthlyHistoryMatrix() {
@@ -1972,6 +2065,13 @@
       container.innerHTML = `<p class="p-8 text-slate-400 italic text-center"><i class="fa-solid fa-circle-notch fa-spin mr-2"></i>Menyusun matrix data laporan...</p>`;
 
       const tglCtxt = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+      const actionBarHtml = `
+        <div class="no-print flex flex-wrap items-center gap-2">
+          <button type="button" onclick="openMatrixInNewTab()" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold px-3 py-1.5 rounded text-[11px] shadow-xs cursor-pointer"><i class="fa-solid fa-up-right-from-square mr-1"></i>Tab Baru</button>
+          <button type="button" onclick="downloadMatrixPDF()" class="bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-1.5 rounded text-[11px] shadow-xs cursor-pointer"><i class="fa-solid fa-file-pdf mr-1"></i>Unduh PDF</button>
+          <button type="button" onclick="printMatrixDocument()" class="bg-purple-600 hover:bg-purple-700 text-white font-bold px-3 py-1.5 rounded text-[11px] shadow-xs cursor-pointer"><i class="fa-solid fa-print mr-1"></i>Print / Cetak</button>
+        </div>
+      `;
 
       fetch(API_URL, {
         method: "POST",
@@ -1988,8 +2088,13 @@
             }
             let html = `
               <div class="text-center mb-5 border-b-2 border-slate-800 pb-3">
-                <h2 class="text-sm font-black uppercase tracking-wide">LAPORAN LAYANAN BIMBINGAN KONSELING (BK)</h2>
-                <p class="text-[11px] font-bold text-slate-600">SMK N 1 SINGKIL UTARA</p>
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
+                  <div class="text-left">
+                    <h2 class="text-sm font-black uppercase tracking-wide">LAPORAN LAYANAN BIMBINGAN KONSELING (BK)</h2>
+                    <p class="text-[11px] font-bold text-slate-600">SMK N 1 SINGKIL UTARA</p>
+                  </div>
+                  ${actionBarHtml}
+                </div>
                 <div class="flex justify-between text-[10px] text-slate-500 font-semibold mt-2 px-1">
                   <span>Kelas: ${escapeHtml(kelas)} • Periode: ${escapeHtml(bulan)}/${escapeHtml(tahun)}</span>
                   <span>Tanggal Cetak: ${escapeHtml(tglCtxt)}</span>
@@ -2005,8 +2110,9 @@
               let d = new Date(row[0]).toLocaleDateString('id-ID');
               html += `<tr><td class="border border-slate-400 p-1 text-center font-bold">${i + 1}</td><td class="border border-slate-400 p-1 whitespace-nowrap">${escapeHtml(d)}</td><td class="border border-slate-400 p-1">${escapeHtml(row[2])}</td><td class="border border-slate-400 p-1">${escapeHtml(row[3])}</td><td class="border border-slate-400 p-1 font-bold">${escapeHtml(row[4])}</td><td class="border border-slate-400 p-1"><strong>Masalah:</strong> ${escapeHtml(row[5])}</td></tr>`;
             });
-            html += `</tbody></table><button type="button" onclick="printMatrixDocument()" class="no-print mt-4 bg-purple-600 hover:bg-purple-700 text-white font-bold px-4 py-2 rounded text-xs cursor-pointer"><i class="fa-solid fa-print mr-1"></i>Cetak Dokumen</button>`;
+            html += `</tbody></table>`;
             container.innerHTML = html;
+            showToast("Matrix Layanan BK berhasil dibuat. Siap diunduh atau dicetak.", "success");
             return;
           }
 
@@ -2022,12 +2128,12 @@
 
           let html = `
             <div class="mb-4 border-b-2 border-slate-800 pb-2">
-              <div class="flex justify-between items-center">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div class="text-left">
                   <h2 class="text-xs font-black uppercase tracking-wide">REKAP MATRIX ADMINISTRASI CLOUD SPREAD</h2>
                   <p class="text-[11px] font-bold text-slate-700 uppercase">${escapeHtml(tipe)} - SMK N 1 SINGKIL UTARA</p>
                 </div>
-                <button type="button" onclick="printMatrixDocument()" class="no-print bg-purple-600 hover:bg-purple-700 text-white font-bold px-3 py-1.5 rounded text-[11px] shadow-xs cursor-pointer"><i class="fa-solid fa-print mr-1"></i>Print / Cetak</button>
+                ${actionBarHtml}
               </div>
 
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px] font-bold text-slate-600 mt-2 bg-slate-50 p-2 rounded border border-slate-200">
@@ -2091,6 +2197,7 @@
           });
           html += `</tbody></table>`;
           container.innerHTML = html;
+          showToast("Matrix laporan berhasil dibuat. Klik Unduh PDF, Tab Baru, atau Print.", "success");
         })
         .catch(() => container.innerHTML = `<p class="p-4 text-rose-600">Gagal memuat rekap data cloud.</p>`);
     }
@@ -3257,7 +3364,7 @@
       if (inWebView) {
         showToast(`Unduhan CSV (${fileName}) dikirim ke WebView. Cek folder Unduhan / Downloads atau Notifikasi unduhan HP.`, "info");
       } else {
-        showToast("File CSV berhasil diunduh.", "success");
+        showToast(`File CSV (${fileName}) berhasil diunduh! Cek folder Unduhan / Downloads.`, "success");
       }
     }
 
@@ -3396,12 +3503,13 @@
       activePrintStudentId = studentId;
       activePrintMode = "single";
       activeCrossPrintStudentName = "";
+      lastGeneratedPdfBlob = null;
       const html = buildSingleReportSheetHTML(st, displayRank || (idx + 1), currentState.students.length, ctx, cfg, dateStr);
       document.getElementById("print-mode-badge").textContent = "Siswa Tunggal";
       document.getElementById("print-rapor-area").innerHTML = html;
       document.getElementById("print-root").innerHTML = html;
       printFileBaseName = `Rapor_${ctx.kelas}_${st.name}`.replace(/[^a-zA-Z0-9_-]+/g, "_");
-      setPrintFeedback("Pratinjau siap. Di HP, klik <strong>Simpan / Cetak PDF</strong> untuk mengunduh file PDF utuh atau <strong>Cetak / Print</strong> untuk mencetak.", "blue");
+      setPrintFeedback("Pratinjau siap. Klik <strong>Unduh PDF</strong> untuk mengunduh file PDF langsung, <strong>Tab Baru</strong> untuk membuka halaman cetak khusus, atau <strong>Cetak / Print</strong>.", "blue");
       document.getElementById("print-modal").classList.remove("hidden");
     }
 
@@ -3417,6 +3525,7 @@
       activePrintStudentId = null;
       activePrintMode = "bulk";
       activeCrossPrintStudentName = "";
+      lastGeneratedPdfBlob = null;
       const sortedByScore = [...currentState.students]
         .map(st => ({ st, score: calculateStudentMetrics(st, cfg).finalScore }))
         .sort((a, b) => b.score - a.score);
@@ -3431,7 +3540,7 @@
       document.getElementById("print-rapor-area").innerHTML = sheets;
       document.getElementById("print-root").innerHTML = sheets;
       printFileBaseName = `Rapor_Kelas_${ctx.kelas}_${ctx.mapel}`.replace(/[^a-zA-Z0-9_-]+/g, "_");
-      setPrintFeedback(`Menampilkan <strong>${currentState.students.length} lembar rapor</strong>. Klik <strong>Simpan / Cetak PDF</strong> untuk mengunduh seluruh rapor dalam satu file PDF.`, "blue");
+      setPrintFeedback(`Menampilkan <strong>${currentState.students.length} lembar rapor</strong>. Klik <strong>Unduh PDF</strong> atau <strong>Tab Baru</strong> agar mudah disimpan/dicetak.`, "blue");
       document.getElementById("print-modal").classList.remove("hidden");
     }
 
@@ -3517,6 +3626,70 @@
       if (event.target && event.target.id === "print-modal") closePrintModal();
     });
 
+    function openStandalonePrintWindow(titleBase, sheetsHtml, orientation = "portrait") {
+      const cleanTitle = String(titleBase || "Dokumen_SMKN1_Singkil_Utara").trim();
+      const pageRule = orientation === "landscape" ? "size: A4 landscape; margin: 8mm;" : "size: A4 portrait; margin: 10mm;";
+      const docHtml = `<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${escapeHtml(cleanTitle)}</title>
+  <script src="https://cdn.tailwindcss.com"><\/script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    body { font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif; background: #f1f5f9; color: #0f172a; margin: 0; padding: 0; }
+    .print-sheet { page-break-after: always; break-after: page; background: #ffffff; margin-bottom: 16px; }
+    .print-sheet:last-child { page-break-after: auto; break-after: auto; margin-bottom: 0; }
+    @media print {
+      @page { ${pageRule} }
+      .no-print-bar { display: none !important; }
+      body { background: #ffffff !important; padding: 0 !important; }
+      .print-sheet { border: 1px solid #cbd5e1 !important; box-shadow: none !important; margin: 0 !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="no-print-bar sticky top-0 z-30 bg-slate-900 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-md">
+    <div class="text-xs font-bold">
+      <i class="fa-solid fa-file-lines text-amber-400 mr-1.5"></i>
+      <span>${escapeHtml(cleanTitle)}</span>
+    </div>
+    <div class="flex items-center gap-2">
+      <button type="button" onclick="window.print()" class="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer">
+        <i class="fa-solid fa-print mr-1"></i>Cetak / Simpan PDF
+      </button>
+      <button type="button" onclick="window.close()" class="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-bold cursor-pointer">
+        Tutup Tab
+      </button>
+    </div>
+  </div>
+  <div class="max-w-4xl mx-auto p-3 sm:p-6">
+    ${sheetsHtml}
+  </div>
+</body>
+</html>`;
+
+      const blob = new Blob([docHtml], { type: "text/html;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const win = window.open(url, "_blank", "noopener");
+      if (win) {
+        showToast("Dokumen dibuka di tab baru. Gunakan tombol Cetak / Simpan PDF di bagian atas.", "success");
+      } else {
+        showToast("Pop-up/tab baru diblokir browser. Gunakan tombol Unduh PDF atau Cetak / Print langsung.", "warning");
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+
+    function openPrintInNewTab() {
+      const content = document.getElementById("print-rapor-area")?.innerHTML || "";
+      if (!content.trim()) {
+        showToast("Pratinjau rapor masih kosong.", "warning");
+        return;
+      }
+      openStandalonePrintWindow(printFileBaseName, content, "portrait");
+    }
+
     function isMobileOrWebViewPrintBlocked() {
       const ua = navigator.userAgent || "";
       const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
@@ -3535,7 +3708,8 @@
 
       // Jika di HP / WebView dan pratinjau print bawaan sering tidak muncul, jalankan ekspor PDF otomatis
       if (isMobileOrWebViewPrintBlocked()) {
-        setPrintFeedback("Perangkat HP terdeteksi: menyusun file PDF langsung agar hasil cetak tampil jelas tanpa pratinjau print HP yang kosong...", "blue");
+        setPrintFeedback("Perangkat HP terdeteksi: menyusun file PDF langsung agar hasil cetak tampil jelas & otomatis terunduh...", "blue");
+        showToast("Perangkat HP terdeteksi: menyusun file PDF untuk diunduh...", "info");
         setTimeout(() => {
           document.body.classList.remove("printing-erapor");
           exportReportToPDF();
@@ -3543,7 +3717,8 @@
         return;
       }
 
-      setPrintFeedback("Membuka dialog cetak browser. Jika pratinjau cetak tidak muncul, gunakan tombol <strong>Simpan / Cetak PDF</strong>.", "blue");
+      setPrintFeedback("Membuka dialog cetak browser. Jika pratinjau cetak tidak muncul, klik tombol <strong>Unduh PDF</strong> atau <strong>Tab Baru</strong>.", "blue");
+      showToast("Membuka dialog cetak / simpan PDF...", "info");
       try {
         window.print();
       } catch (_) {
@@ -3644,6 +3819,9 @@
         const safeBaseName = String(printFileBaseName || "Rapor_SMKN1_Singkil_Utara").trim() || "Rapor_SMKN1_Singkil_Utara";
         const fileName = `${safeBaseName}.pdf`;
         const pdfBlob = pdf.output("blob");
+        lastGeneratedPdfBlob = pdfBlob;
+        lastGeneratedPdfName = fileName;
+
         const { inWebView } = await triggerWebViewSafeDownload(pdfBlob, fileName, "application/pdf");
 
         const printRoot = document.getElementById("print-root");
@@ -3651,18 +3829,21 @@
 
         if (inWebView) {
           setPrintFeedback(
-            `File <strong>${escapeHtml(fileName)}</strong> disiapkan untuk aplikasi WebView. Jika file belum terlihat di folder <em>Unduhan / Downloads</em> HP, pastikan izin penyimpanan/unduhan di aplikasi WebView aktif atau buka halaman ini di browser bawaan HP (Chrome/Safari).`,
+            `Notifikasi Unduhan: File <strong>${escapeHtml(fileName)}</strong> siap diunduh di WebView. Cek folder <em>Unduhan / Downloads</em> HP atau <button type="button" onclick="openLastGeneratedPdfTab()" class="underline font-extrabold text-emerald-900 cursor-pointer">buka di tab baru</button>.`,
             "emerald"
           );
-          showToast("PDF disiapkan untuk WebView. Cek folder Unduhan atau notifikasi unduhan HP.", "info");
+          showToast(`Unduhan PDF (${fileName}) diproses untuk WebView. Cek folder Unduhan HP.`, "info");
         } else {
-          setPrintFeedback(`File <strong>${escapeHtml(fileName)}</strong> berhasil dibuat dan diunduh ke perangkat kamu. Cek folder <em>Unduhan / Downloads</em> di HP.`, "emerald");
-          showToast("File PDF rapor berhasil diunduh.", "success");
+          setPrintFeedback(
+            `Berhasil! File <strong>${escapeHtml(fileName)}</strong> sudah diunduh ke folder <em>Unduhan / Downloads</em>. <button type="button" onclick="openLastGeneratedPdfTab()" class="underline font-extrabold text-emerald-900 ml-1 cursor-pointer">Buka PDF di tab baru</button>`,
+            "emerald"
+          );
+          showToast(`File PDF (${fileName}) berhasil diunduh! Cek folder Unduhan.`, "success");
         }
       } catch (err) {
         console.error(err);
         stage.innerHTML = "";
-        setPrintFeedback(`Gagal membuat file PDF: <strong>${escapeHtml(err.message || "Terjadi kesalahan")}</strong>. Coba lagi atau gunakan tombol <strong>Ekspor CSV</strong>.`, "rose");
+        setPrintFeedback(`Gagal membuat file PDF: <strong>${escapeHtml(err.message || "Terjadi kesalahan")}</strong>. Coba lagi atau gunakan tombol <strong>Tab Baru</strong> / <strong>Ekspor CSV</strong>.`, "rose");
         showToast("Gagal membuat file PDF.", "error");
       } finally {
         if (btn) {
@@ -3670,6 +3851,21 @@
           btn.innerHTML = originalHtml;
         }
       }
+    }
+
+    function openLastGeneratedPdfTab() {
+      if (!lastGeneratedPdfBlob) {
+        exportReportToPDF();
+        return;
+      }
+      const url = URL.createObjectURL(lastGeneratedPdfBlob);
+      const win = window.open(url, "_blank", "noopener");
+      if (!win) {
+        showToast("Tab baru diblokir browser. Cek folder Unduhan untuk file " + lastGeneratedPdfName, "warning");
+      } else {
+        showToast("Membuka file PDF di tab baru...", "info");
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
     }
 
     function getAllStudentNamesInContext(ctx) {
@@ -3717,46 +3913,61 @@
       return subjects.map(mpl => {
         let matchedState = null;
         let matchedStudent = null;
-        let matchedGuru = mpl === ctx.mapel ? ctx.guru : "Belum Terekap";
+        let matchedGuru = mpl === ctx.mapel ? ctx.guru : "Guru Mapel";
 
-        for (const gru of gurus) {
-          const key = getStorageKey({ ...ctx, mapel: mpl, guru: gru });
-          try {
-            const raw = localStorage.getItem(key);
-            if (!raw) continue;
-            const parsed = JSON.parse(raw);
-            const found = (parsed.students || []).find(s => normalizeStudentKey(s.name) === targetKey);
-            if (found) {
-              matchedState = parsed;
-              matchedStudent = found;
-              matchedGuru = gru;
-              break;
-            }
-          } catch (_) {}
-        }
-
-        if (!matchedStudent && mpl === ctx.mapel) {
+        if (mpl === ctx.mapel) {
           matchedState = currentState;
           matchedStudent = currentState.students.find(s => normalizeStudentKey(s.name) === targetKey) || null;
           matchedGuru = ctx.guru;
         }
 
         if (!matchedStudent) {
+          for (const gru of gurus) {
+            const key = getStorageKey({ ...ctx, mapel: mpl, guru: gru });
+            try {
+              const raw = localStorage.getItem(key);
+              if (!raw) continue;
+              const parsed = JSON.parse(raw);
+              const found = (parsed.students || []).find(s => normalizeStudentKey(s.name) === targetKey);
+              if (found) {
+                matchedState = {
+                  settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) }
+                };
+                matchedStudent = found;
+                matchedGuru = gru;
+                break;
+              }
+            } catch (_) {}
+          }
+        }
+
+        if (!matchedStudent) {
           return {
-            mapel: mpl, guru: matchedGuru, h: 0, s: 0, i: 0, a: 0,
-            finalScore: null, predicate: "-", attitudeStatus: "Belum Ada Data",
-            attitudeBadgeClass: "bg-slate-100 text-slate-600 border-slate-200", isRecorded: false
+            mapel: mpl,
+            guru: matchedGuru,
+            h: 0, s: 0, i: 0, a: 0,
+            finalScore: 0,
+            predicate: "-",
+            attitudeStatus: "Belum Ada Data",
+            attitudeBadgeClass: "bg-slate-100 text-slate-600 border-slate-200",
+            isRecorded: false
           };
         }
 
-        const cfg = { ...DEFAULT_SETTINGS, ...(matchedState?.settings || {}) };
+        const cfg = matchedState?.settings || DEFAULT_SETTINGS;
         const m = calculateStudentMetrics(matchedStudent, cfg);
         return {
-          mapel: mpl, guru: matchedGuru,
-          h: Number(matchedStudent.h) || 0, s: Number(matchedStudent.s) || 0,
-          i: Number(matchedStudent.i) || 0, a: Number(matchedStudent.a) || 0,
-          finalScore: m.finalScore, predicate: m.predicate,
-          attitudeStatus: m.attitudeStatus, attitudeBadgeClass: m.attitudeBadgeClass, isRecorded: true
+          mapel: mpl,
+          guru: matchedGuru,
+          h: Number(matchedStudent.h) || 0,
+          s: Number(matchedStudent.s) || 0,
+          i: Number(matchedStudent.i) || 0,
+          a: Number(matchedStudent.a) || 0,
+          finalScore: m.finalScore,
+          predicate: m.predicate,
+          attitudeStatus: m.attitudeStatus,
+          attitudeBadgeClass: m.attitudeBadgeClass,
+          isRecorded: true
         };
       });
     }
@@ -3764,20 +3975,23 @@
     function openCrossSubjectRecapModal() {
       const ctx = getActiveContext();
       const names = getAllStudentNamesInContext(ctx);
-      const select = document.getElementById("cross-student-select");
-      if (!select) return;
-
       if (!names.length) {
-        showToast("Belum ada data siswa untuk rekap lintas mapel.", "warning");
+        showToast("Belum ada data siswa untuk direkap lintas mapel.", "warning");
         return;
       }
 
-      const prev = select.value;
+      const select = document.getElementById("cross-student-select");
+      const prevSelected = select.value;
       select.innerHTML = names.map(n => `<option value="${escapeHtmlAttr(n)}">${escapeHtml(n)}</option>`).join("");
-      if (prev && names.includes(prev)) select.value = prev;
-      else if (currentState.students[0]) select.value = currentState.students[0].name;
+      if (prevSelected && names.some(n => normalizeStudentKey(n) === normalizeStudentKey(prevSelected))) {
+        const matched = names.find(n => normalizeStudentKey(n) === normalizeStudentKey(prevSelected));
+        select.value = matched || names[0];
+      } else {
+        select.value = names[0];
+      }
 
-      document.getElementById("cross-context-summary").textContent = `Kelas ${ctx.kelas} • ${ctx.semester} ${ctx.tahun}`;
+      document.getElementById("cross-modal-title").textContent = `Rekap Lintas Mapel — Kelas ${ctx.kelas}`;
+      document.getElementById("cross-context-summary").textContent = `Kelas ${ctx.kelas} • Semester ${ctx.semester} ${ctx.tahun}`;
       renderCrossSubjectRecap();
       document.getElementById("cross-subject-modal").classList.remove("hidden");
     }
@@ -3791,90 +4005,74 @@
       const studentName = document.getElementById("cross-student-select")?.value || "";
       const rows = collectCrossSubjectRowsForStudent(studentName, ctx);
 
-      const recordedRows = rows.filter(r => r.isRecorded);
-      const avgScore = recordedRows.length
-        ? recordedRows.reduce((acc, r) => acc + r.finalScore, 0) / recordedRows.length
-        : 0;
-      const sumA = recordedRows.reduce((acc, r) => acc + r.a, 0);
-      const sumH = recordedRows.reduce((acc, r) => acc + r.h, 0);
-
-      let overallAttitude = "Belum Ada Data";
-      if (recordedRows.length > 0) {
-        if (recordedRows.some(r => r.attitudeStatus === "Kurang") || sumA >= 8) overallAttitude = "Kurang (Perhatian BK)";
-        else if (recordedRows.some(r => r.attitudeStatus === "Cukup") || sumA >= 4) overallAttitude = "Cukup";
-        else if (recordedRows.every(r => r.attitudeStatus === "Sangat Baik")) overallAttitude = "Sangat Baik";
-        else overallAttitude = "Baik";
-      }
+      const recorded = rows.filter(r => r.isRecorded);
+      const totalAlpa = recorded.reduce((acc, r) => acc + r.a, 0);
+      const avgScore = recorded.length
+        ? (recorded.reduce((acc, r) => acc + r.finalScore, 0) / recorded.length).toFixed(1)
+        : "0.0";
+      const hasKurang = recorded.some(r => r.attitudeStatus === "Kurang");
+      const hasCukup = recorded.some(r => r.attitudeStatus === "Cukup");
+      const overallAttitude = hasKurang ? "Kurang" : (hasCukup ? "Cukup" : (recorded.length ? "Baik" : "-"));
 
       document.getElementById("cross-summary-cards").innerHTML = `
-        <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-          <p class="text-[10px] font-bold uppercase text-slate-400">Mapel Terekap</p>
-          <p class="text-lg font-black text-slate-800 mt-0.5">${recordedRows.length} / ${rows.length} Mapel</p>
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3">
+          <p class="text-[10px] font-bold uppercase text-slate-400">Mapel Tercatat</p>
+          <p class="text-lg font-black text-slate-800">${recorded.length} / ${rows.length} Mapel</p>
         </div>
-        <div class="bg-blue-50/70 p-3.5 rounded-xl border border-blue-200">
+        <div class="bg-blue-50/70 border border-blue-200 rounded-xl p-3">
           <p class="text-[10px] font-bold uppercase text-blue-600">Rata-Rata Gabungan</p>
-          <p class="text-lg font-black text-blue-950 mt-0.5">${recordedRows.length ? avgScore.toFixed(1) : "-"}</p>
+          <p class="text-lg font-black text-blue-950">${avgScore}</p>
         </div>
-        <div class="bg-emerald-50/70 p-3.5 rounded-xl border border-emerald-200">
-          <p class="text-[10px] font-bold uppercase text-emerald-700">Total Hadir / Alpa</p>
-          <p class="text-lg font-black text-emerald-950 mt-0.5">${sumH} H • ${sumA} A</p>
+        <div class="bg-rose-50/70 border border-rose-200 rounded-xl p-3">
+          <p class="text-[10px] font-bold uppercase text-rose-600">Total Alpa Lintas Mapel</p>
+          <p class="text-lg font-black text-rose-800">${totalAlpa} Kali</p>
         </div>
-        <div class="bg-amber-50/70 p-3.5 rounded-xl border border-amber-200">
-          <p class="text-[10px] font-bold uppercase text-amber-700">Kesimpulan Sikap</p>
-          <p class="text-sm font-black text-amber-950 mt-1">${escapeHtml(overallAttitude)}</p>
+        <div class="bg-amber-50/70 border border-amber-200 rounded-xl p-3">
+          <p class="text-[10px] font-bold uppercase text-amber-700">Pantauan Sikap</p>
+          <p class="text-lg font-black text-slate-900">${escapeHtml(overallAttitude)}</p>
         </div>
       `;
 
       document.getElementById("cross-subject-tbody").innerHTML = rows.map((r, idx) => `
         <tr class="hover:bg-slate-50">
-          <td class="py-2.5 px-2.5 text-center font-bold text-slate-400">${idx + 1}</td>
-          <td class="py-2.5 px-3 font-extrabold text-slate-800">${escapeHtml(r.mapel)}</td>
-          <td class="py-2.5 px-3 text-slate-700">${escapeHtml(r.guru)}</td>
-          <td class="py-2.5 px-2 text-center font-bold text-slate-700">${r.h} / ${r.s} / ${r.i} / ${r.a}</td>
-          <td class="py-2.5 px-2 text-center font-black text-blue-900">${r.finalScore !== null ? r.finalScore.toFixed(1) : "-"}</td>
-          <td class="py-2.5 px-2 text-center font-black text-slate-800">${escapeHtml(r.predicate)}</td>
-          <td class="py-2.5 px-3">
-            <span class="inline-flex px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${r.attitudeBadgeClass}">${escapeHtml(r.attitudeStatus)}</span>
+          <td class="py-2 px-2.5 text-center font-bold text-slate-400">${idx + 1}</td>
+          <td class="py-2 px-3 font-bold text-slate-800">${escapeHtml(r.mapel)}</td>
+          <td class="py-2 px-3 text-slate-600">${escapeHtml(r.guru)}</td>
+          <td class="py-2 px-2 text-center font-mono text-[11px]">${r.h} / ${r.s} / ${r.i} / <strong class="text-rose-700">${r.a}</strong></td>
+          <td class="py-2 px-2 text-center font-black text-blue-950">${r.isRecorded ? r.finalScore.toFixed(1) : "-"}</td>
+          <td class="py-2 px-2 text-center font-black text-blue-900">${escapeHtml(r.predicate)}</td>
+          <td class="py-2 px-3">
+            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${r.attitudeBadgeClass}">
+              ${escapeHtml(r.attitudeStatus)}
+            </span>
           </td>
-          <td class="py-2.5 px-3 text-[11px] font-bold ${r.isRecorded ? "text-emerald-700" : "text-slate-400"}">
-            ${r.isRecorded ? "Terekap" : "Belum Diisi"}
+          <td class="py-2 px-3 text-[11px] font-semibold ${r.isRecorded ? "text-emerald-700" : "text-slate-400 italic"}">
+            ${r.isRecorded ? "Tersimpan" : "Belum diinput"}
           </td>
         </tr>
       `).join("");
     }
 
-    function printCrossSubjectRecap() {
-      const ctx = getActiveContext();
-      const studentName = document.getElementById("cross-student-select")?.value || "";
-      if (!studentName) return;
-      const rows = collectCrossSubjectRowsForStudent(studentName, ctx);
-      const recordedRows = rows.filter(r => r.isRecorded);
-      const avgScore = recordedRows.length
-        ? (recordedRows.reduce((acc, r) => acc + r.finalScore, 0) / recordedRows.length).toFixed(1)
-        : "-";
-      const dateStr = new Date().toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" });
-
-      const sheetHtml = buildCrossSubjectSheetHTML(studentName, ctx, rows, recordedRows, avgScore, dateStr);
-
-      activePrintStudentId = null;
-      activePrintMode = "cross";
-      activeCrossPrintStudentName = studentName;
-      document.getElementById("print-mode-badge").textContent = `Rekap Lintas Mapel (${studentName})`;
-      document.getElementById("print-rapor-area").innerHTML = sheetHtml;
-      document.getElementById("print-root").innerHTML = sheetHtml;
-      printFileBaseName = `Rekap_Lintas_Mapel_${ctx.kelas}_${studentName}`.replace(/[^a-zA-Z0-9_-]+/g, "_");
-      setPrintFeedback("Pratinjau rekap lintas mapel siap. Klik <strong>Simpan / Cetak PDF</strong> untuk mengunduh file PDF.", "blue");
-      document.getElementById("print-modal").classList.remove("hidden");
-    }
-
     function buildCrossSubjectSheetHTML(studentName, ctx, rows, recordedRows, avgScore, dateStr) {
+      const tableRowsHtml = rows.map((r, i) => `
+        <tr>
+          <td class="border border-slate-300 py-1.5 px-2 text-center">${i + 1}</td>
+          <td class="border border-slate-300 py-1.5 px-2.5 font-bold">${escapeHtml(r.mapel)}</td>
+          <td class="border border-slate-300 py-1.5 px-2.5">${escapeHtml(r.guru)}</td>
+          <td class="border border-slate-300 py-1.5 px-2 text-center">${r.h}/${r.s}/${r.i}/${r.a}</td>
+          <td class="border border-slate-300 py-1.5 px-2 text-center font-bold">${r.isRecorded ? r.finalScore.toFixed(1) : "-"}</td>
+          <td class="border border-slate-300 py-1.5 px-2 text-center font-bold">${escapeHtml(r.predicate)}</td>
+          <td class="border border-slate-300 py-1.5 px-2.5">${escapeHtml(r.attitudeStatus)}</td>
+        </tr>
+      `).join("");
+
       return `
         <div class="print-sheet border border-slate-300 rounded-xl p-4 sm:p-6 bg-white text-slate-900 w-full max-w-full box-border">
           <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2 border-b-2 border-slate-900 pb-3 mb-4">
             <div>
-              <p class="text-[10px] font-extrabold uppercase tracking-widest text-blue-800">SMKN 1 SINGKIL UTARA</p>
-              <h2 class="text-base font-black uppercase text-slate-900">REKAPITULASI NILAI & KEHADIRAN LINTAS MAPEL</h2>
-              <p class="text-xs text-slate-600">Peserta Didik: <strong class="uppercase">${escapeHtml(studentName)}</strong> • Kelas: <strong>${escapeHtml(ctx.kelas)}</strong></p>
+              <p class="text-[10px] font-extrabold uppercase tracking-widest text-blue-800">PEMERINTAH ACEH • DINAS PENDIDIKAN</p>
+              <h2 class="text-base sm:text-lg font-black uppercase text-slate-900">SMKN 1 SINGKIL UTARA</h2>
+              <p class="text-xs font-bold text-slate-600">REKAPITULASI CAPAIAN & SIKAP LINTAS MATA PELAJARAN (WALI KELAS / BK)</p>
             </div>
             <div class="sm:text-right text-[11px] text-slate-600 shrink-0">
               <p><strong>Semester:</strong> ${escapeHtml(ctx.semester)} (${escapeHtml(ctx.tahun)})</p>
@@ -3882,43 +4080,32 @@
             </div>
           </div>
 
-          <div class="overflow-x-auto mb-4">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs bg-slate-50 p-3 rounded-lg border border-slate-200 mb-4">
+            <div><span class="text-slate-500">Nama Siswa:</span> <strong class="uppercase">${escapeHtml(studentName)}</strong></div>
+            <div><span class="text-slate-500">Kelas:</span> <strong>${escapeHtml(ctx.kelas)}</strong></div>
+            <div><span class="text-slate-500">Rata-Rata Mapel Tercatat:</span> <strong>${avgScore}</strong> (${recordedRows.length}/${rows.length} Mapel)</div>
+          </div>
+
+          <div class="overflow-x-auto mb-5">
             <table class="w-full text-xs border-collapse border border-slate-300">
               <thead>
                 <tr class="bg-slate-100 text-slate-800 font-bold">
-                  <th class="border border-slate-300 py-2 px-2 text-center w-10">No</th>
+                  <th class="border border-slate-300 py-2 px-2 text-center">No</th>
                   <th class="border border-slate-300 py-2 px-2.5 text-left">Mata Pelajaran</th>
                   <th class="border border-slate-300 py-2 px-2.5 text-left">Guru Pengampu</th>
-                  <th class="border border-slate-300 py-2 px-2 text-center">H / S / I / A</th>
-                  <th class="border border-slate-300 py-2 px-2 text-center">Nilai Rapor</th>
+                  <th class="border border-slate-300 py-2 px-2 text-center">H/S/I/A</th>
+                  <th class="border border-slate-300 py-2 px-2 text-center">Nilai</th>
                   <th class="border border-slate-300 py-2 px-2 text-center">Pred.</th>
-                  <th class="border border-slate-300 py-2 px-2.5 text-left">Sikap</th>
+                  <th class="border border-slate-300 py-2 px-2.5 text-left">Status Sikap</th>
                 </tr>
               </thead>
-              <tbody>
-                ${rows.map((r, i) => `
-                  <tr>
-                    <td class="border border-slate-300 py-1.5 px-2 text-center">${i + 1}</td>
-                    <td class="border border-slate-300 py-1.5 px-2.5 font-bold">${escapeHtml(r.mapel)}</td>
-                    <td class="border border-slate-300 py-1.5 px-2.5">${escapeHtml(r.guru)}</td>
-                    <td class="border border-slate-300 py-1.5 px-2 text-center">${r.h} / ${r.s} / ${r.i} / ${r.a}</td>
-                    <td class="border border-slate-300 py-1.5 px-2 text-center font-bold">${r.finalScore !== null ? r.finalScore.toFixed(1) : "-"}</td>
-                    <td class="border border-slate-300 py-1.5 px-2 text-center font-bold">${escapeHtml(r.predicate)}</td>
-                    <td class="border border-slate-300 py-1.5 px-2.5">${escapeHtml(r.attitudeStatus)}</td>
-                  </tr>
-                `).join("")}
-                <tr class="bg-blue-50/70 font-extrabold">
-                  <td colspan="4" class="border border-slate-300 py-2 px-2.5 text-right">RATA-RATA NILAI TERREKAP (${recordedRows.length} MAPEL)</td>
-                  <td class="border border-slate-300 py-2 px-2 text-center text-blue-950">${avgScore}</td>
-                  <td colspan="2" class="border border-slate-300 py-2 px-2.5">Pantauan Wali Kelas & BK</td>
-                </tr>
-              </tbody>
+              <tbody>${tableRowsHtml}</tbody>
             </table>
           </div>
 
-          <div class="grid grid-cols-2 gap-8 text-xs pt-4">
+          <div class="grid grid-cols-2 gap-6 sm:gap-8 text-xs pt-2">
             <div class="text-center">
-              <p class="text-slate-600 mb-14">Mengetahui,<br>Guru Bimbingan Konseling (BK)</p>
+              <p class="text-slate-600 mb-14">Koordinator Bimbingan Konseling (BK)</p>
               <p class="font-bold underline text-slate-800">( ___________________________ )</p>
             </div>
             <div class="text-center">
@@ -3928,6 +4115,30 @@
           </div>
         </div>
       `;
+    }
+
+    function printCrossSubjectRecap() {
+      const ctx = getActiveContext();
+      const studentName = document.getElementById("cross-student-select")?.value || "";
+      const rows = collectCrossSubjectRowsForStudent(studentName, ctx);
+      const recordedRows = rows.filter(r => r.isRecorded);
+      const avgScore = recordedRows.length
+        ? (recordedRows.reduce((acc, r) => acc + r.finalScore, 0) / recordedRows.length).toFixed(1)
+        : "-";
+      const dateStr = new Date().toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" });
+
+      const sheetHtml = buildCrossSubjectSheetHTML(studentName, ctx, rows, recordedRows, avgScore, dateStr);
+      closeCrossSubjectModal();
+      activePrintStudentId = null;
+      activePrintMode = "cross";
+      activeCrossPrintStudentName = studentName;
+      lastGeneratedPdfBlob = null;
+      document.getElementById("print-mode-badge").textContent = "Rekap Lintas Mapel";
+      document.getElementById("print-rapor-area").innerHTML = sheetHtml;
+      document.getElementById("print-root").innerHTML = sheetHtml;
+      printFileBaseName = `Rekap_Lintas_Mapel_${ctx.kelas}_${studentName}`.replace(/[^a-zA-Z0-9_-]+/g, "_");
+      setPrintFeedback("Rekap lintas mapel siap diunduh sebagai <strong>PDF</strong> atau dibuka di <strong>Tab Baru</strong>.", "blue");
+      document.getElementById("print-modal").classList.remove("hidden");
     }
   </script>
 </body>
